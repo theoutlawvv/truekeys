@@ -24,7 +24,7 @@
 
 use alloc::string::String;
 use alloc::vec::Vec;
-use core::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, AtomicUsize, Ordering};
+use core::sync::atomic::{AtomicBool, AtomicI32, AtomicU32, AtomicU64, AtomicUsize, Ordering};
 
 use crate::peek::{obj, ptr, r16, r32, r64, r8, rel as h_rel};
 
@@ -98,6 +98,11 @@ static LAST_PTR: [AtomicU64; 16] = [const { AtomicU64::new(u64::MAX) }; 16];
 /// The list and item last asked for (not asked again).
 static LAST_LIST: AtomicUsize = AtomicUsize::new(0);
 static LAST_ITEM: AtomicU32 = AtomicU32::new(u32::MAX);
+/// The phone is up (not its camera): the frame looks for its list each frame (PHONE_LIST: one
+/// was found, the wheel steps it), and takes the wheel notches the step left in PHONE_STEP.
+static PHONE_ON: AtomicBool = AtomicBool::new(false);
+static PHONE_LIST: AtomicBool = AtomicBool::new(false);
+static PHONE_STEP: AtomicI32 = AtomicI32::new(0);
 pub static WALKS: AtomicU64 = AtomicU64::new(0);
 pub static FOCUS_MOVES: AtomicU64 = AtomicU64::new(0);
 
@@ -229,9 +234,11 @@ fn stack(ui: usize) -> Vec<(usize, usize)> {
 fn frame(base: usize) {
     let ask = DUMP_ASK.load(Ordering::Relaxed);
     let dump = ask != DUMP_DONE.load(Ordering::Relaxed);
-    if !MENU_ON.load(Ordering::Acquire) && !dump {
+    let phone = PHONE_ON.load(Ordering::Acquire);
+    if !MENU_ON.load(Ordering::Acquire) && !dump && !phone {
         return;
     }
+    let mut phone_list = None;
     let now = host::sys::now_ms();
     let (px, py) = (f32::from_bits(PX.load(Ordering::Relaxed)), f32::from_bits(PY.load(Ordering::Relaxed)));
     let mut any = false;
@@ -251,6 +258,9 @@ fn frame(base: usize) {
         if dump {
             write_dump(base, ui, &entries, px, py);
         }
+        if phone && phone_list.is_none() {
+            phone_list = steppable(base, &entries);
+        }
         if MENU_ON.load(Ordering::Relaxed) {
             any |= walk(base, i, &entries, now, px, py);
         }
@@ -259,6 +269,133 @@ fn frame(base: usize) {
         DUMP_DONE.store(ask, Ordering::Relaxed);
     }
     ACTIVE.store(any, Ordering::Relaxed);
+    if phone {
+        PHONE_LIST.store(phone_list.is_some(), Ordering::Relaxed);
+        let step = PHONE_STEP.swap(0, Ordering::Relaxed);
+        if let Some(list) = phone_list.filter(|_| step != 0) {
+            step_list(base, list, step);
+        }
+    }
+}
+
+/// The phone is up with a list the wheel may step (not in its camera); off clears it.
+pub fn set_phone(on: bool) {
+    PHONE_ON.store(on, Ordering::Release);
+    if !on {
+        PHONE_LIST.store(false, Ordering::Relaxed);
+        PHONE_STEP.store(0, Ordering::Relaxed);
+    }
+}
+
+/// The frame found a list on the phone that it steps itself (else the wheel stays on the keys).
+pub fn phone_list() -> bool {
+    PHONE_ON.load(Ordering::Relaxed) && PHONE_LIST.load(Ordering::Relaxed)
+}
+
+/// Wheel notches for the phone's list: + the next item, - the previous.
+pub fn phone_step(n: i32) {
+    PHONE_STEP.fetch_add(n, Ordering::Relaxed);
+}
+
+/// A list on the phone the wheel can step: (focus node, manager?, its rows' widget, item count, dyn).
+#[derive(Clone, Copy)]
+struct PhoneList {
+    node: usize,
+    mgr: bool,
+    rows: usize,
+    count: usize,
+    dynamic: bool,
+}
+
+/// The screen in use's focus, followed down through each node's current child, ends at a list with
+/// a current item (+0x19C controller / +0x190 manager; -1: none, as the album list) whose widget
+/// (through single-child containers) holds rows only, each with its highlight. Anything else: None
+/// (the wheel stays on the keys).
+fn steppable(base: usize, entries: &[(usize, usize)]) -> Option<PhoneList> {
+    for &(n, screens) in entries {
+        for s in 0..n {
+            let wrapper = r64(screens + 8 * s);
+            if !ptr(wrapper) || r8(wrapper + 8) > 1 {
+                continue;
+            }
+            let mgr = r8(wrapper + 8) == 1;
+            let mut node = r64(wrapper);
+            if !obj(base, node) || !focus_active(node) {
+                continue;
+            }
+            let (kids_at, count_at, list_at, _) = layout(mgr);
+            let cur_at = if mgr { 0x190 } else { 0x19C };
+            for _ in 0..6 {
+                let (cur, count, kids) = (r32(node + cur_at) as i32, r16(node + count_at) as usize, r64(node + kids_at));
+                if count == 0 || count > 256 || !ptr(kids) || cur < 0 || cur as usize >= count {
+                    break;
+                }
+                let child = r64(kids + 8 * cur as usize);
+                if !obj(base, child) || !focus_active(child) {
+                    break;
+                }
+                node = child;
+            }
+            let cur = r32(node + cur_at) as i32;
+            if r32(node + list_at) == 0 || cur < 0 {
+                continue;
+            }
+            let Some(mut w) = widget_of(r64(node + 0x30)) else { continue };
+            for _ in 0..2 {
+                let arr = r64(w + 0x170);
+                if r32(w + 0x16C) == 1 && ptr(arr) && visible(base, r64(arr)) && r32(r64(arr) + 0x16C) > 1 {
+                    w = r64(arr);
+                } else {
+                    break;
+                }
+            }
+            let (count, arr) = (r32(w + 0x16C) as usize, r64(w + 0x170));
+            if !visible(base, w) || !(1..=256).contains(&count) || !ptr(arr) {
+                continue;
+            }
+            if !(0..count).all(|i| obj(base, r64(arr + 8 * i)) && has_highlight(base, r64(arr + 8 * i), 0)) {
+                continue;
+            }
+            let dynamic = dyn_list(base, w);
+            if !dynamic && cur as usize >= count {
+                continue;
+            }
+            return Some(PhoneList { node, mgr, rows: w, count, dynamic });
+        }
+    }
+    None
+}
+
+/// Moves the list's current item by `step` (stops at the ends), as the hover does: the request
+/// (+0x180 controller / +0x178 manager, then -1), then the game's ProcessFocus.
+fn step_list(base: usize, l: PhoneList, step: i32) {
+    let (cur_at, req_at) = if l.mgr { (0x190, 0x178) } else { (0x19C, 0x180) };
+    let cur = r32(l.node + cur_at) as i32;
+    // Dynamic lists number their items by id: the row index of the current id, and the id back.
+    let index = if l.dynamic { (0..l.count as i32).find(|&i| item_id(base, l.rows, i) == cur) } else { Some(cur) };
+    let Some(index) = index else { return };
+    let to = (index + step).clamp(0, l.count as i32 - 1);
+    if to == index {
+        return;
+    }
+    let id = if l.dynamic { item_id(base, l.rows, to) } else { to };
+    if id < 0 {
+        return;
+    }
+    // SAFETY: the game's focus functions (prologues checked), on the screen's own focus node, as
+    // walk does.
+    unsafe {
+        ((l.node + req_at) as *mut u32).write_unaligned(id as u32);
+        ((l.node + req_at + 4) as *mut u32).write_unaligned(u32::MAX);
+        if l.mgr {
+            let f: unsafe extern "system" fn(usize, u32, u8) = core::mem::transmute(base + MGR_PROCESS_FOCUS);
+            f(l.node, 2, 1);
+        } else {
+            let f: unsafe extern "system" fn(usize, u32, u8) = core::mem::transmute(base + CTRL_PROCESS_FOCUS);
+            f(l.node, 3, 1);
+        }
+    }
+    FOCUS_MOVES.fetch_add(1, Ordering::Relaxed);
 }
 
 /// The screen in use (its focus node active) has a grid at its root or 2 levels down (the phone's

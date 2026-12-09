@@ -277,6 +277,8 @@ mod game {
         mg_was: bool,
         /// The phone layer last frame ("" when the phone is down): phone, phone_grid or phone_camera.
         phone_was: &'static str,
+        /// The wheel stepped the phone's list directly last frame (logged when it changes).
+        phone_stepped: bool,
         mg_ptr: (f32, f32),
         /// The keyboard device's id (0xFF: not attached).
         kb_dev: u8,
@@ -1424,7 +1426,13 @@ mod game {
         // Scroll notches become key presses one at a time: each press lasts wheel_ms, then the key
         // stays up for a gap before the next, and at most 2 notches wait (a fast spin is 1-2
         // steps, not a jump through the whole list).
-        let wheel = WHEEL.swap(0, Ordering::Relaxed);
+        let mut wheel = WHEEL.swap(0, Ordering::Relaxed);
+        // On the phone, a list the menu code can step (menu.rs) takes each notch at once instead
+        // (up: the previous item); the keys stay for the rest (the album list, the camera).
+        if wheel != 0 && crate::menu::phone_list() {
+            crate::menu::phone_step(-wheel);
+            wheel = 0;
+        }
         if wheel != 0 {
             if k.wheel_queue.signum() != wheel.signum() {
                 k.wheel_queue = 0;
@@ -1566,6 +1574,12 @@ mod game {
             k.phone_was = phone;
             let l = if phone.is_empty() { alloc::format!("PHONE closed ({state})") } else { alloc::format!("PHONE {phone} ({state})") };
             k.log.line(&l);
+        }
+        crate::menu::set_phone(matches!(phone, "phone" | "phone_grid"));
+        let stepped = crate::menu::phone_list();
+        if stepped != k.phone_stepped {
+            k.phone_stepped = stepped;
+            k.log.line(if stepped { "PHONE wheel steps the list directly" } else { "PHONE wheel on the keys" });
         }
         // Menus (not the map): the pointer moves the focus (menu.rs). A left click only goes through
         // over something the pointer can focus (as the pointer last found it).
@@ -2729,7 +2743,7 @@ mod game {
                 axisbound: BTreeMap::new(),
                 lbmaps: Vec::new(),
                 lookup_seen: Vec::new(),
-                mg_was: false, phone_was: "",
+                mg_was: false, phone_was: "", phone_stepped: false,
                 mg_ptr: (0.0, 0.0),
                 kb_dev: 0xFF,
                 virt_down: Vec::new(),
