@@ -45,6 +45,8 @@ const MGR_SET_TARGET: usize = 0x02A2_8820;
 /// The highlight every selectable row has as a child (cards nest it 2 deep), and the phone's icons.
 const ROW_HIGHLIGHT: usize = 0x061A_0F90;
 const ICON_HIGHLIGHT: usize = 0x061A_7660;
+/// A grid of items (the phone's home screen, a photo album): the D-pad's left / right step through it.
+const GRID: usize = 0x0631_B7F0;
 
 const PROLOGUES: [(usize, [u8; 8]); 11] = [
     (UI_MESSAGE, [0x41, 0x57, 0x41, 0x56, 0x56, 0x57, 0x55, 0x53]),
@@ -257,6 +259,31 @@ fn frame(base: usize) {
         DUMP_DONE.store(ask, Ordering::Relaxed);
     }
     ACTIVE.store(any, Ordering::Relaxed);
+}
+
+/// The screen in use (its focus node active) has a grid at its root or 2 levels down (the phone's
+/// home screen, a photo album; a list of cards is not one). Reads only, from any thread.
+pub fn grid_in_use(base: usize) -> bool {
+    fn grid_below(base: usize, w: usize, depth: usize) -> bool {
+        if !visible(base, w) {
+            return false;
+        }
+        if r64(w) == base + GRID {
+            return true;
+        }
+        let (count, arr) = (r32(w + 0x16C) as usize, r64(w + 0x170));
+        depth < 2 && (1..=64).contains(&count) && ptr(arr) && (0..count).any(|i| grid_below(base, r64(arr + 8 * i), depth + 1))
+    }
+    SYSTEMS.iter().any(|slot| {
+        let ui = slot.load(Ordering::Relaxed);
+        ptr(ui) && r64(ui) == base + UI_VTABLE && stack(ui).iter().any(|&(n, screens)| {
+            (0..n).any(|s| {
+                let wrapper = r64(screens + 8 * s);
+                let o = if ptr(wrapper) { r64(wrapper) } else { 0 };
+                ptr(wrapper) && r8(wrapper + 8) <= 1 && obj(base, o) && focus_active(o) && widget_of(r64(o + 0x30)).is_some_and(|w| grid_below(base, w, 0))
+            })
+        })
+    })
 }
 
 fn widget_of(holder: usize) -> Option<usize> {

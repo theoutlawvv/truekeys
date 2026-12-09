@@ -275,6 +275,8 @@ mod game {
         /// Hidden mappings already looked at: (mapping, its source list then).
         lookup_seen: Vec<(usize, usize)>,
         mg_was: bool,
+        /// The phone layer last frame ("" when the phone is down): phone, phone_grid or phone_camera.
+        phone_was: &'static str,
         mg_ptr: (f32, f32),
         /// The keyboard device's id (0xFF: not attached).
         kb_dev: u8,
@@ -1542,6 +1544,29 @@ mod game {
             let l = alloc::format!("MINIGAME {} ({state})", if minigame { "open: mouse = right stick, WASD = left stick ([minigame] keys too)" } else { "closed" });
             k.log.line(&l);
         }
+        // The phone (on foot or in a vehicle): up while its hidden mapping on the D-pad up (control
+        // 0x2BA, binding 0x202BA, made when the phone opens) is active. Its camera app takes photos
+        // (VIEWFINDER_TAKE_PHOTO, 0x1EF); the home screen has the camera's shortcut
+        // (VIEWFINDER_ENTER, 0x1A8). The home screen and photo albums are grids (menu.rs: the
+        // screen in use; looked for after the camera, whose filter strip is one), stepped with
+        // left / right. Each has a layer of its own: [phone] in the apps, [phone_grid] in front of
+        // it on a grid, [phone_camera] alone in the camera.
+        let phone = if state == "menu" || !crate::devtools::control_active(base, 0x2BA) {
+            ""
+        } else if crate::devtools::control_active(base, 0x1A8) {
+            "phone_grid"
+        } else if crate::devtools::control_active(base, 0x1EF) {
+            "phone_camera"
+        } else if crate::menu::grid_in_use(base) {
+            "phone_grid"
+        } else {
+            "phone"
+        };
+        if phone != k.phone_was {
+            k.phone_was = phone;
+            let l = if phone.is_empty() { alloc::format!("PHONE closed ({state})") } else { alloc::format!("PHONE {phone} ({state})") };
+            k.log.line(&l);
+        }
         // Menus (not the map): the pointer moves the focus (menu.rs). A left click only goes through
         // over something the pointer can focus (as the pointer last found it).
         let menu_here = k.menu_ok && k.cfg.mouse.menu_hover && state == "menu" && !on_map && focus.is_some();
@@ -1595,6 +1620,18 @@ mod game {
         // The world map and the lockpick minigames have sections of their own, as layers.
         for (on, n) in [(on_map, "map"), (minigame, "minigame")] {
             if on && k.cfg.has_section(n) && !layers.iter().any(|l| l == n) {
+                layers.push(String::from(n));
+            }
+        }
+        // The phone's: [phone], with [phone_grid] in front on a grid; the camera's alone.
+        let phone_layers: &[&str] = match phone {
+            "phone" => &["phone"],
+            "phone_grid" => &["phone", "phone_grid"],
+            "phone_camera" => &["phone_camera"],
+            _ => &[],
+        };
+        for &n in phone_layers {
+            if k.cfg.has_section(n) && !layers.iter().any(|l| l == n) {
                 layers.push(String::from(n));
             }
         }
@@ -2692,7 +2729,7 @@ mod game {
                 axisbound: BTreeMap::new(),
                 lbmaps: Vec::new(),
                 lookup_seen: Vec::new(),
-                mg_was: false,
+                mg_was: false, phone_was: "",
                 mg_ptr: (0.0, 0.0),
                 kb_dev: 0xFF,
                 virt_down: Vec::new(),

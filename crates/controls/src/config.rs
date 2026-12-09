@@ -1058,6 +1058,28 @@ WheelUp = SNIPER_ZOOM_IN_SECONDARY
     }
 
     #[test]
+    fn phone_layers() {
+        // [phone]: the wheel steps the list, the buttons select / go back (and so don't act natively);
+        // [phone_grid] in front of it: left / right; [phone_camera] alone: the buttons stay native.
+        let (c, notes) = Config::parse(include_str!("../../../config/truekeys.ini"));
+        assert!(notes.is_empty(), "{notes:?}");
+        let key = |chain: &[usize], k: u16| c.lookup(chain, k).map(|t| t.iter().map(|t| t.what.clone()).collect::<Vec<_>>());
+        let foot = c.chain("foot", false);
+        let phone = c.with_layer(foot.clone(), "phone");
+        let home = c.with_layer(phone.clone(), "phone_grid");
+        let camera = c.with_layer(foot.clone(), "phone_camera");
+        let (up, down, enter, ctrl) = (key_code("Up").unwrap(), key_code("Down").unwrap(), key_code("Enter").unwrap(), key_code("LCtrl").unwrap());
+        assert_eq!(key(&phone, WHEEL_DOWN), Some(vec![What::Key(down)]));
+        assert_eq!(key(&phone, key_code("Mouse1").unwrap()), Some(vec![What::Key(enter)]));
+        assert_eq!(key(&phone, key_code("Mouse2").unwrap()), Some(vec![What::Key(ctrl)]));
+        assert_eq!(key(&home, WHEEL_DOWN), Some(vec![What::Key(key_code("Right").unwrap())]));
+        assert_eq!(key(&home, WHEEL_UP), Some(vec![What::Key(key_code("Left").unwrap())]));
+        assert_eq!(key(&home, key_code("Mouse1").unwrap()), Some(vec![What::Key(enter)]));
+        assert_eq!(key(&camera, WHEEL_UP), Some(vec![What::Key(up)]));
+        assert!(!c.binds_in("phone_camera", key_code("Mouse1").unwrap()) && !c.binds_in("phone_camera", key_code("Mouse2").unwrap()));
+    }
+
+    #[test]
     fn mouse_settings_parse() {
         let text = "# top\n[mouse]\n# how fast\nsensitivity = 1.0\ncamera = look\n\n[foot]\nW = JUMP\n";
         let (c, notes) = Config::parse(text);

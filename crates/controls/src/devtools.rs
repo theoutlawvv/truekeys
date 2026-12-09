@@ -221,6 +221,21 @@ fn controls(base: usize) -> Option<(usize, usize)> {
     (count > 0 && count < 100_000 && ptr(at)).then_some((count, at))
 }
 
+/// Whether any of control `index`'s own mappings is active (`+0x41`, the dump's ACTIVE) in an
+/// input context that is on: a handful of reads, cheap enough for every frame.
+pub fn control_active(base: usize, index: usize) -> bool {
+    let Some((count, at)) = controls(base) else { return false };
+    if index >= count {
+        return false;
+    }
+    let c = at + index * CONTROL_SIZE;
+    let (n, list) = (r32(c + 4) as usize, r64(c + 8));
+    n > 0 && n <= 16 && ptr(list) && (0..n).any(|k| {
+        let m = r64(list + 8 * k);
+        ptr(m) && r8(m + 0x41) == 1
+    })
+}
+
 /// Every mapping: the controls' own lists and every source record's two lists.
 fn mappings(base: usize) -> Vec<usize> {
     let mut out = Vec::new();
