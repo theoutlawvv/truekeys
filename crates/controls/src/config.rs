@@ -1020,13 +1020,13 @@ WheelUp = SNIPER_ZOOM_IN_SECONDARY
     #[test]
     fn phone_layers() {
         // [phone]: the wheel steps the list, the buttons select / go back (and so don't act natively);
-        // [phone_home] in front of it: left / right; [phone_camera] alone: the buttons stay native.
+        // [phone_grid] in front of it: left / right; [phone_camera] alone: the buttons stay native.
         let (c, notes) = Config::parse(include_str!("../../../config/truekeys.ini"));
         assert!(notes.is_empty(), "{notes:?}");
         let key = |chain: &[usize], k: u16| c.lookup(chain, k).map(|t| t.iter().map(|t| t.what.clone()).collect::<Vec<_>>());
         let foot = c.chain("foot", false);
         let phone = c.with_layer(foot.clone(), "phone");
-        let home = c.with_layer(phone.clone(), "phone_home");
+        let home = c.with_layer(phone.clone(), "phone_grid");
         let camera = c.with_layer(foot.clone(), "phone_camera");
         let (up, down, enter, ctrl) = (key_code("Up").unwrap(), key_code("Down").unwrap(), key_code("Enter").unwrap(), key_code("LCtrl").unwrap());
         assert_eq!(key(&phone, WHEEL_DOWN), Some(vec![What::Key(down)]));

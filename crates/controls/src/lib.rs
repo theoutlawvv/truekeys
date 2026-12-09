@@ -245,7 +245,7 @@ mod game {
         /// Hidden mappings already looked at: (mapping, its source list then).
         lookup_seen: Vec<(usize, usize)>,
         mg_was: bool,
-        /// The phone layer last frame ("" when the phone is down): phone, phone_home or phone_camera.
+        /// The phone layer last frame ("" when the phone is down): phone, phone_grid or phone_camera.
         phone_was: &'static str,
         mg_ptr: (f32, f32),
         /// The keyboard device's id (0xFF: not attached).
@@ -1504,14 +1504,15 @@ mod game {
             k.log.line(&l);
         }
         // The phone (on foot or in a vehicle): up while its hidden mapping on the D-pad up (control
-        // 0x2BA, binding 0x202BA, made when the phone opens) is active. The home screen also has the
-        // camera's shortcut (VIEWFINDER_ENTER, 0x1A8) active; the camera app takes photos
-        // (VIEWFINDER_TAKE_PHOTO, 0x1EF) without it. Each has a layer of its own: [phone] in the
-        // apps, [phone_home] in front of it on the home screen, [phone_camera] alone in the camera.
+        // 0x2BA, binding 0x202BA, made when the phone opens) is active. Its camera app takes photos
+        // (VIEWFINDER_TAKE_PHOTO, 0x1EF); the home screen has the camera's shortcut
+        // (VIEWFINDER_ENTER, 0x1A8). The home screen and photo albums are grids (menu.rs: the
+        // screen in use), stepped with left / right. Each has a layer of its own: [phone] in the
+        // apps, [phone_grid] in front of it on a grid, [phone_camera] alone in the camera.
         let phone = if state == "menu" || !crate::devtools::control_active(base, 0x2BA) {
             ""
-        } else if crate::devtools::control_active(base, 0x1A8) {
-            "phone_home"
+        } else if crate::devtools::control_active(base, 0x1A8) || crate::menu::grid_in_use(base) {
+            "phone_grid"
         } else if crate::devtools::control_active(base, 0x1EF) {
             "phone_camera"
         } else {
@@ -1578,10 +1579,10 @@ mod game {
                 layers.push(String::from(n));
             }
         }
-        // The phone's: [phone], with [phone_home] in front on the home screen; the camera's alone.
+        // The phone's: [phone], with [phone_grid] in front on a grid; the camera's alone.
         let phone_layers: &[&str] = match phone {
             "phone" => &["phone"],
-            "phone_home" => &["phone", "phone_home"],
+            "phone_grid" => &["phone", "phone_grid"],
             "phone_camera" => &["phone_camera"],
             _ => &[],
         };
