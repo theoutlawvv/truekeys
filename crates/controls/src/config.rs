@@ -1068,7 +1068,7 @@ WheelUp = SNIPER_ZOOM_IN_SECONDARY
         let phone = c.with_layer(foot.clone(), "phone");
         let home = c.with_layer(phone.clone(), "phone_grid");
         let camera = c.with_layer(foot.clone(), "phone_camera");
-        let (up, down, enter, ctrl) = (key_code("Up").unwrap(), key_code("Down").unwrap(), key_code("Enter").unwrap(), key_code("LCtrl").unwrap());
+        let (up, down, enter, ctrl) = (key_code("Up").unwrap(), key_code("Down").unwrap(), key_code("F16").unwrap(), key_code("LCtrl").unwrap());
         assert_eq!(key(&phone, WHEEL_DOWN), Some(vec![What::Key(down)]));
         assert_eq!(key(&phone, key_code("Mouse1").unwrap()), Some(vec![What::Key(enter)]));
         assert_eq!(key(&phone, key_code("Mouse2").unwrap()), Some(vec![What::Key(ctrl)]));
@@ -1077,6 +1077,24 @@ WheelUp = SNIPER_ZOOM_IN_SECONDARY
         assert_eq!(key(&home, key_code("Mouse1").unwrap()), Some(vec![What::Key(enter)]));
         assert_eq!(key(&camera, WHEEL_UP), Some(vec![What::Key(up)]));
         assert!(!c.binds_in("phone_camera", key_code("Mouse1").unwrap()) && !c.binds_in("phone_camera", key_code("Mouse2").unwrap()));
+    }
+
+    #[test]
+    fn accept_on_space_and_enter() {
+        // Accept is the spare key F16: Space and Enter (and a click) press it in menus, Enter only
+        // elsewhere (Space stays jump).
+        let (c, notes) = Config::parse(include_str!("../../../config/truekeys.ini"));
+        assert!(notes.is_empty(), "{notes:?}");
+        let key = |chain: &[usize], k: &str| c.lookup(chain, key_code(k).unwrap()).map(|t| t.iter().map(|t| t.what.clone()).collect::<Vec<_>>());
+        let f16 = Some(vec![What::Key(key_code("F16").unwrap())]);
+        let menu = c.chain("menu", false);
+        let foot = c.chain("foot", false);
+        assert_eq!(key(&menu, "Space"), f16);
+        assert_eq!(key(&menu, "Enter"), f16);
+        assert_eq!(key(&menu, "Mouse1"), f16);
+        assert_eq!(key(&foot, "Enter"), f16);
+        assert_ne!(key(&foot, "Space"), f16);
+        assert!(c.keybind.iter().any(|(n, k)| n == "FRONTEND_ACCEPT" && *k == key_code("F16").unwrap()));
     }
 
     #[test]

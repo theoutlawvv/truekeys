@@ -282,7 +282,8 @@ mod tests {
         assert_eq!(k("foot", "RT"), key_code("Mouse1"));
         assert_eq!(k("car", "RT"), key_code("W"));
         assert_eq!(k("car", "Y"), key_code("F"));
-        assert_eq!(k("menu", "A"), key_code("Enter"));
+        assert_eq!(k("menu", "A"), key_code("Space"));
+        assert_eq!(key_for_action(&c, "menu", "FRONTEND_ACCEPT"), key_code("Space"));
         assert_eq!(k("menu", "B"), key_code("LCtrl"));
         assert_eq!(k("menu", "X"), key_code("R"));
         assert_eq!(k("menu", "LB"), key_code("Q"));
