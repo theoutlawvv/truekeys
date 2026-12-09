@@ -1507,14 +1507,17 @@ mod game {
         // 0x2BA, binding 0x202BA, made when the phone opens) is active. Its camera app takes photos
         // (VIEWFINDER_TAKE_PHOTO, 0x1EF); the home screen has the camera's shortcut
         // (VIEWFINDER_ENTER, 0x1A8). The home screen and photo albums are grids (menu.rs: the
-        // screen in use), stepped with left / right. Each has a layer of its own: [phone] in the
-        // apps, [phone_grid] in front of it on a grid, [phone_camera] alone in the camera.
+        // screen in use; looked for after the camera, whose filter strip is one), stepped with
+        // left / right. Each has a layer of its own: [phone] in the apps, [phone_grid] in front of
+        // it on a grid, [phone_camera] alone in the camera.
         let phone = if state == "menu" || !crate::devtools::control_active(base, 0x2BA) {
             ""
-        } else if crate::devtools::control_active(base, 0x1A8) || crate::menu::grid_in_use(base) {
+        } else if crate::devtools::control_active(base, 0x1A8) {
             "phone_grid"
         } else if crate::devtools::control_active(base, 0x1EF) {
             "phone_camera"
+        } else if crate::menu::grid_in_use(base) {
+            "phone_grid"
         } else {
             "phone"
         };
