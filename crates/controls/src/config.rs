@@ -1128,6 +1128,32 @@ WheelUp = SNIPER_ZOOM_IN_SECONDARY
     }
 
     #[test]
+    fn crouch_look_behind_bike_and_air_keys() {
+        let (c, notes) = Config::parse(include_str!("../../../config/truekeys.ini"));
+        assert!(notes.is_empty(), "{notes:?}");
+        let key = |state: &str, k: &str| c.lookup(&c.chain(state, false), key_code(k).unwrap()).map(|t| t.iter().map(|t| t.what.clone()).collect::<Vec<_>>());
+        let native = |a: &str| c.keybind.iter().find(|(n, _)| n == a).map(|&(_, k)| k);
+        let f17 = Some(vec![What::Key(key_code("F17").unwrap())]);
+        // Crouch on C, look behind on Ctrl (through F17) ...
+        assert_eq!(native("DUCK"), key_code("C"));
+        assert_eq!(native("LOOK_BEHIND"), key_code("F17"));
+        assert_eq!(key("foot", "LCtrl"), f17);
+        assert_eq!(key("car", "LCtrl"), f17);
+        // ... but on a motorbike Ctrl / Shift lean and C looks behind.
+        assert_eq!(key("motorbike", "C"), f17);
+        assert_ne!(key("motorbike", "LCtrl"), f17);
+        assert!(key("motorbike", "LShift").is_some());
+        // In the air: the clicks are the rudder, Shift / Ctrl the throttle, no throttle on W / S.
+        for s in ["heli", "plane"] {
+            assert!(key(s, "Mouse1").unwrap().iter().any(|w| matches!(w, What::Action(n, ..) if n == "VEH_FLY_YAW_LEFT")));
+            assert!(key(s, "LShift").unwrap().iter().any(|w| matches!(w, What::Action(n, ..) if n == "VEH_FLY_THROTTLE_UP")));
+            assert!(key(s, "LCtrl").unwrap().iter().any(|w| matches!(w, What::Action(n, ..) if n == "VEH_FLY_THROTTLE_DOWN")));
+        }
+        assert_eq!(native("VEH_FLY_THROTTLE_UP"), None);
+        assert_eq!(native("VEH_FLY_YAW_LEFT"), None);
+    }
+
+    #[test]
     fn world_ui_layer() {
         // [ui] (a shop, the fridge, the workout weights): Space accepts and Q is the previous tab;
         // on foot without it Space stays jump.

@@ -442,6 +442,13 @@ fn keycap_for(st: &mut State, action: &str, token: &str) -> Option<u32> {
             st.keycaps.iter().position(|&c| c == key).map(|i| icons::KEYCAP_BASE + i as u32)
         };
     }
+    // A layer key that presses the action's native key (`[ui] Q = key:F13`), if it has a keycap.
+    if let Some(cap) = icons::layer_alias_keys_for_action(&st.cfg, &layers, action)
+        .into_iter()
+        .find_map(|k| st.keycaps.iter().position(|&c| c == k))
+    {
+        return Some(icons::KEYCAP_BASE + cap as u32);
+    }
     if let Some(icon) = combined_icon(st, token) {
         return Some(icon);
     }

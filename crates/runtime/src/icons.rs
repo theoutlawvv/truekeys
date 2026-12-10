@@ -69,7 +69,7 @@ pub fn primary(state: &str, button: &str) -> &'static [&'static str] {
     };
     match (family, button) {
         ("foot", "A") => &["JUMP"],
-        ("foot", "B") => &["DUCK", "CONTEXT_B"],
+        ("foot", "B") => &["CONTEXT_B", "DUCK"],   // B prompts are mostly the context ones (Ctrl); crouch is on C
         ("foot", "X") => &["RELOAD", "MELEE_ATTACK"],
         ("foot", "Y") => &["ENTER", "CONTEXT_Y"],
         ("foot", "LB") => &["OPEN_WHEEL_MENU"],
@@ -77,7 +77,7 @@ pub fn primary(state: &str, button: &str) -> &'static [&'static str] {
         ("foot", "LT") => &["AIM"],
         ("foot", "RT") => &["ATTACK"],
         ("foot", "LS") => &["SPRINT"],
-        ("foot", "RS") => &["LOOK_BEHIND"],
+        ("foot", "RS") => &["AMBIENT_INSPECT", "LOOK_BEHIND"],   // inspect / ping stay on C; look behind is on Ctrl
         ("foot", "DOWN") => &["SELECT_RADAR_MODE"],
         ("foot", "LS_UP") => &["MOVE_UP_ONLY"],
         ("foot", "LS_DOWN") => &["MOVE_DOWN_ONLY"],
@@ -246,6 +246,19 @@ pub fn layer_key_for_action(cfg: &Config, layers: &[&str], action: &str) -> Opti
     })
 }
 
+/// Keys in a layer that is on which press the action's native key as a `key:` alias (`[ui] Q =
+/// key:F13` for the previous tab), in file order: the caller takes the first with a keycap.
+pub fn layer_alias_keys_for_action(cfg: &Config, layers: &[&str], action: &str) -> Vec<u16> {
+    let natives: Vec<u16> = cfg.keybind.iter().filter(|(a, _)| a == action).map(|&(_, k)| k).collect();
+    layers
+        .iter()
+        .filter_map(|name| cfg.sections.iter().find(|s| s.name == *name))
+        .flat_map(|s| s.binds.iter())
+        .filter(|(_, ts)| ts.iter().any(|t| matches!(t.what, What::Key(k) if natives.contains(&k))))
+        .map(|&(c, _)| c)
+        .collect()
+}
+
 /// For an action in a layer that a held key of a layer that is on opens (`[radio] Mouse2 =
 /// layer:radio_tabs`, then `[radio_tabs] WheelDown = ...`): (the held key, the key in that layer).
 pub fn nested_layer_key_for_action(cfg: &Config, layers: &[&str], action: &str) -> Option<(u16, u16)> {
@@ -412,6 +425,14 @@ mod tests {
         assert_eq!(wheel_level_key(&c, "car"), Some(0x57));
         assert_eq!(wheel_level_key(&c, "foot"), None);
     }
+    #[test]
+    fn ui_layer_aliases_name_their_keys() {
+        let (c, _) = Config::parse(include_str!("../../../config/truekeys.ini"));
+        assert_eq!(layer_alias_keys_for_action(&c, &["ui"], "GAME_MENU_TAB_LEFT_ALT").first().copied(), key_code("Q"));
+        assert_eq!(layer_alias_keys_for_action(&c, &["ui"], "GAME_MENU_ACCEPT").first().copied(), key_code("Space"));
+        assert!(layer_alias_keys_for_action(&c, &[], "GAME_MENU_ACCEPT").is_empty());
+    }
+
     #[test]
     fn shop_hints_only_override_the_active_shop_actions() {
         assert_eq!(shop_hint_key("GAME_MENU_TAB_LEFT", true, false), Some(0x51));
