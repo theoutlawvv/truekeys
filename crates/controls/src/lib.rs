@@ -34,7 +34,6 @@ mod meter_font;
 mod toast;
 mod ui;
 mod peek;
-mod picker;
 mod weapons;
 #[cfg(not(test))]
 mod srclookup;
@@ -43,6 +42,7 @@ mod fishing;
 mod menu_confirm;
 #[cfg(not(test))]
 mod phone_hud;
+mod picker;
 mod phone_navigation;
 /// The native mouse look's call sites are redirected (camera.rs).
 #[cfg(not(test))]
@@ -193,9 +193,6 @@ mod game {
         unsafe { mappings(base, id) }.into_iter().any(|mapping| crate::peek::r8(mapping + 0x41) == 1)
     }
 
-    fn picker_is_active(base: usize) -> bool {
-        action_active(base, 0x1A9) && !action_active(base, 0x29E) && crate::menu::item_picker_open(base)
-    }
 
     /// [`mappings`] of the action in the control object at `pad_rva`.
     unsafe fn mappings_in(base: usize, pad_rva: usize, id: usize) -> Vec<usize> {
@@ -318,14 +315,12 @@ mod game {
         kb_dev: u8,
         /// Keys the mod holds down in the game's input queue (key: targets, native mouse buttons).
         virt_down: Vec<u16>,
-        picker_confirm: crate::picker::Confirm,
-        picker_open: bool,
-        picker_scan_at: u64,
         key_taps: Vec<(u16, u64, u64)>,
         /// Settings `<` / `>` and slider steps still to press (menu.rs), and when the next may go.
         shop_hints: (bool, bool),
         shop_scan_at: u64,
-        shop_confirm_until: u64,
+        /// A world UI list was open last tick ([ui]; logged when it changes).
+        world_ui_was: bool,
         lr_queue: i32,
         lr_next: u64,
         /// Keys whose `toggle:` targets are on (the key, those targets), until pressed again or
@@ -1738,56 +1733,32 @@ mod game {
             k.phone_scan_at = now + 50;
         }
         let phone_here = k.phone_on;
-        let shop_ready = focus.is_some() && state == "foot" && !minigame && !phone_here;
-        let space_pressed = held.contains(&0x20) && !k.down.get(&0x20).copied().unwrap_or(false);
-        let q_pressed = held.contains(&0x51) && !k.down.get(&0x51).copied().unwrap_or(false);
-        let shop_accept_active = || !action_active(base, 0x29E) // FEED_MESSAGE_ACCEPT is a separate dialog.
-            && (action_active(base, 0x1A9) || action_active(base, 0x18C)); // GAME_MENU_ACCEPT / FRONTEND_ACCEPT
-        if !shop_ready {
+        // A world UI list (a shop, the fridge / pantry, the workout weights): on foot the game turns
+        // jump (control 0x16E) and aim (0x1A9) off while accept (GAME_MENU_ACCEPT, 0x255) stays on,
+        // and the list's screen has the focus (menu.rs). [ui] then gives Space accept and Q the
+        // previous tab, and the prompts show them (the shop hints: tabs while the shop's previous-tab
+        // action, GAME_MENU_TAB_LEFT_ALT 0x1A3, is on). Checked every 80 ms.
+        let ui_ready = focus.is_some() && state == "foot" && !minigame && !phone_here && k.phone_was.is_empty();
+        if !ui_ready {
             k.shop_hints = (false, false);
             k.shop_scan_at = 0;
-        } else if space_pressed || q_pressed || now >= k.shop_scan_at {
-            k.shop_hints = if crate::menu::shop_open(base) {
-                (
-                    action_active(base, 0x1B1) || action_active(base, 0x1C5), // GAME_MENU_TAB_LEFT[_ALT]
-                    shop_accept_active(),
-                )
-            } else {
-                (false, false)
-            };
+        } else if now >= k.shop_scan_at {
+            let open = crate::devtools::control_active(base, 0x255)
+                && !crate::devtools::control_active(base, 0x16E)
+                && !crate::devtools::control_active(base, 0x1A9)
+                && crate::menu::item_picker_open(base);
+            k.shop_hints = (open && crate::devtools::control_active(base, 0x1A3), open);
             k.shop_scan_at = now + 80;
         }
-        let (shop_tabs, shop_accept) = k.shop_hints;
-        runtime::set_shop_hints(shop_tabs, shop_accept);
-        if shop_tabs {
-            // In this shop context Q reaches the old Tab binding.
-            held.retain(|&code| code != 0x09);
+        let (shop_tabs, world_ui) = k.shop_hints;
+        runtime::set_shop_hints(shop_tabs, world_ui);
+        runtime::set_picker_space_hint(world_ui);
+        if world_ui != k.world_ui_was {
+            k.world_ui_was = world_ui;
+            k.log.line(if world_ui { "UI world list open: [ui] (Space accepts, Q previous tab)" } else { "UI world list closed" });
         }
-        if !shop_accept || held.contains(&0x0D) {
-            k.shop_confirm_until = 0;
-        } else if space_pressed {
-            k.shop_confirm_until = now + 65;
-        }
-        if now < k.shop_confirm_until && (!crate::menu::shop_open(base) || !shop_accept_active()) {
-            k.shop_confirm_until = 0;
-        }
-        let space = table.0[0x20] & KEY_DOWN != 0;
         // The native accept key (F16 here: Space and Enter press it; see [native]).
         let enter = k.cfg.keybind.iter().find(|(action, _)| action == "GAME_MENU_ACCEPT").map_or(0x0D, |&(_, code)| code);
-        let picker_ready = world && shop_ready && !shop_accept
-            && !held.contains(&0xA2); // Left Ctrl cancels by default.
-        if !picker_ready {
-            k.picker_open = false;
-            k.picker_scan_at = 0;
-        } else if now >= k.picker_scan_at || k.picker_confirm.fresh_press(space) {
-            k.picker_open = picker_is_active(base);
-            k.picker_scan_at = now + 80;
-        }
-        let picker_alias = k.picker_open && k.kb_dev < 32
-            && k.cfg.keybind.iter().any(|(action, code)| action == "GAME_MENU_ACCEPT" && *code == enter);
-        runtime::set_picker_space_hint(picker_alias);
-        let confirm_item = k.picker_confirm.update(space, picker_alias && table.0[usize::from(enter)] & KEY_DOWN == 0,
-            || picker_is_active(base));
         let phone_click = held.contains(&0x01);
         if !phone_here {
             k.phone_accept_until = 0;
@@ -1816,7 +1787,7 @@ mod game {
         let phone_mouse = |code| matches!(code, 0x01 | 0x02 | config::WHEEL_UP | config::WHEEL_DOWN);
         let hook_pressed = held.contains(&0x01) && !k.down.get(&0x01).copied().unwrap_or(false);
         let fishing_axes = if focus.is_some() && state == "foot" && !on_map && !minigame
-            && !phone_here && !k.picker_open && !shop_tabs && !shop_accept
+            && !phone_here && !world_ui
             && !crate::menu::system_paused(base)
         {
             if wheel_delta != 0 || hook_pressed
@@ -1908,7 +1879,8 @@ mod game {
             "phone_camera" => &["phone_camera"],
             _ => &[],
         };
-        for &n in phone_layers {
+        let ui_layers: &[&str] = if world_ui { &["ui"] } else { &[] };
+        for &n in phone_layers.iter().chain(ui_layers) {
             if k.cfg.has_section(n) && !layers.iter().any(|l| l == n) {
                 layers.push(String::from(n));
             }
@@ -1982,16 +1954,10 @@ mod game {
         let mut new_presses: Vec<(u16, Vec<Target>)> = Vec::new();
         // Keys the mod presses in the game's input queue this tick.
         let mut virt: Vec<u16> = phone_nav_key.into_iter().collect();
-        if file_confirm || confirm_item {
+        if file_confirm {
             virt.push(enter);
         }
         let mut weapon_ops: Vec<config::WeaponOp> = Vec::new();
-        if now < k.shop_confirm_until {
-            virt.push(enter); // The shop's native accept key.
-        }
-        if shop_tabs && held.contains(&0x51) {
-            virt.push(0x7C); // The native previous-tab slot (F13).
-        }
         if let Some(menu) = phone_menu.as_deref() {
             for code in [0x01, 0x02, config::WHEEL_UP, config::WHEEL_DOWN] {
                 let active = if code == 0x01 { now < k.phone_accept_until } else { phone_was && held.contains(&code) };
@@ -2206,7 +2172,7 @@ mod game {
         // The mouse (only for the game's own window, not in menus that took the pad).
         let wheel_now = wheel_held || k.ids.wheel.is_some_and(|id| values.contains_key(&id));
         let live = focus.is_some() && state != "menu" && !phone_here;
-        let menu_blocks_look = k.picker_open || shop_accept;
+        let menu_blocks_look = world_ui;
         let native = k.cfg.mouse.camera == CameraMode::Native && crate::LOOK_HOOKED.load(Ordering::Relaxed);
         camera::NATIVE_Y_FACTOR.store(k.cfg.mouse.vertical_sensitivity.to_bits(), Ordering::Relaxed);
         camera::NO_COAST.store(k.cfg.mouse.no_coast, Ordering::Relaxed);
@@ -3126,13 +3092,10 @@ mod game {
                 mg_ptr: (0.0, 0.0),
                 kb_dev: 0xFF,
                 virt_down: Vec::new(),
-                picker_confirm: Default::default(),
-                picker_open: false,
-                picker_scan_at: 0,
                 key_taps: Vec::new(),
                 shop_hints: (false, false),
                 shop_scan_at: 0,
-                shop_confirm_until: 0,
+                world_ui_was: false,
                 lr_queue: 0,
                 lr_next: 0,
                 toggled: Vec::new(),

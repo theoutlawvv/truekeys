@@ -1389,7 +1389,6 @@ fn write_dump(base: usize, ui: usize, entries: &[(usize, usize)], nx: f32, ny: f
 // The shop component in the supported build's HUD table.
 const HUD_MANAGER: usize = 0x0999_ABD8;
 const HUD_STANDARD_STATE: usize = 0x04DF_8430;
-const HUD_SHOP: u32 = 0x4CE0_2008;
 
 fn hud_visible(base: usize, hash: u32) -> bool {
     let manager = r64(base + HUD_MANAGER);
@@ -1424,6 +1423,3 @@ fn hud_visible(base: usize, hash: u32) -> bool {
     false
 }
 
-pub fn shop_open(base: usize) -> bool {
-    hud_visible(base, HUD_SHOP)
-}

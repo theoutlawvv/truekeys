@@ -1128,6 +1128,20 @@ WheelUp = SNIPER_ZOOM_IN_SECONDARY
     }
 
     #[test]
+    fn world_ui_layer() {
+        // [ui] (a shop, the fridge, the workout weights): Space accepts and Q is the previous tab;
+        // on foot without it Space stays jump.
+        let (c, notes) = Config::parse(include_str!("../../../config/truekeys.ini"));
+        assert!(notes.is_empty(), "{notes:?}");
+        let key = |chain: &[usize], k: &str| c.lookup(chain, key_code(k).unwrap()).map(|t| t.iter().map(|t| t.what.clone()).collect::<Vec<_>>());
+        let foot = c.chain("foot", false);
+        let ui = c.with_layer(foot.clone(), "ui");
+        assert_eq!(key(&ui, "Space"), Some(vec![What::Key(key_code("F16").unwrap())]));
+        assert_eq!(key(&ui, "Q"), Some(vec![What::Key(key_code("F13").unwrap())]));
+        assert_ne!(key(&foot, "Space"), key(&ui, "Space"));
+    }
+
+    #[test]
     fn accept_on_space_and_enter() {
         // Accept is the spare key F16: Space and Enter (and a click) press it in menus, Enter only
         // elsewhere (Space stays jump).
