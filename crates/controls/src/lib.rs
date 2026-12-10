@@ -1620,7 +1620,9 @@ mod game {
             if (x, y) == (0, 0) || focus.is_none() {
                 k.map_pan_run = None;
             } else {
-                let start = k.map_pan_run.filter(|&(old_x, old_y, _)| (old_x, old_y) == (x, y)).map_or(now, |(_, _, start)| start);
+                // The ramp starts with the first key and runs until no pan key is held: adding or
+                // dropping a direction keeps the speed.
+                let start = k.map_pan_run.map_or(now, |(_, _, start)| start);
                 k.map_pan_run = Some((x, y, start));
                 if dt != 0 {
                     let (dx, dy) = crate::worldmap::keyboard_pan_step(x, y, now.saturating_sub(start), dt, k.cfg.map_pan_speed);
