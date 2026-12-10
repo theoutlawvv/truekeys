@@ -852,6 +852,12 @@ mod game {
     /// would otherwise go with the other D-pad-left-only mappings to the radio menu's key (F15).
     const KEYPAD_BY_BINDING: [(u32, u16); 4] = [(0x201F6, 0x57), (0x2010E, 0x53), (0x2014A, 0x41), (0x20269, 0x44)];
 
+    /// Pool's cue aim: a hidden mapping on the right stick's X axis (control 0x128, binding
+    /// 0x20128; READS show it with the pool actions while aiming), out of the mouse's reach. It
+    /// goes to A (the axis' negative half, mode 1) and D (positive, mode 0): the player can't walk
+    /// while aiming.
+    const POOL_AIM: u32 = 0x20128;
+
     /// Slow jobs, a few times a second: bindings file, field of view, log.
     /// The slow work (settings reload, caught mappings, scans, reports), a few times a second.
     /// `fov`: the gameplay camera's field of view (0 = unknown).
@@ -931,7 +937,28 @@ mod game {
                             ("LOOKUP", None)
                         };
                         let mut what = String::from("left alone");
-                        if let (Some(key), true) = (key, count <= 4 && srcs.len() == count) {
+                        let pool = binding == POOL_AIM && count == 1 && srcs == [0x3012];
+                        let tag = if pool { "POOLMAP" } else { tag };
+                        if pool {
+                            let alloc_fn: unsafe extern "system" fn(usize, usize) -> usize = core::mem::transmute(base + 0x04D9_C140);
+                            let list = alloc_fn(8, 0x10 + 12 * 2 + 4);
+                            if ptr_ok(list) {
+                                let third = ((entries + 8) as *const u32).read_unaligned() & !0xFF;
+                                (list as *mut u32).write_unaligned(2);
+                                ((list + 4) as *mut u32).write_unaligned(2);
+                                ((list + 8) as *mut usize).write_unaligned(list + 0x10);
+                                ((list + 0x10) as *mut [u32; 3]).write_unaligned([0x41, 0xF000, third | 1]);
+                                ((list + 0x1C) as *mut [u32; 3]).write_unaligned([0x44, 0xF000, third]);
+                                ((m + 0x10) as *mut usize).write_unaligned(list);
+                                match k.lbmaps.iter().position(|&(mm, _, _)| mm == m) {
+                                    Some(i) => k.lbmaps[i] = (m, list, k.lbmaps[i].2),
+                                    None => k.lbmaps.push((m, list, cur)),
+                                }
+                                let mark: unsafe extern "system" fn(usize) = core::mem::transmute(base + 0x01BA_5250);
+                                mark(base + 0x0AB7_7B90);
+                                what = String::from("rebound to A (negative) / D (positive) (native)");
+                            }
+                        } else if let (Some(key), true) = (key, count <= 4 && srcs.len() == count) {
                             let alloc_fn: unsafe extern "system" fn(usize, usize) -> usize = core::mem::transmute(base + 0x04D9_C140);
                             let list = alloc_fn(8, 0x10 + 12 * count + 4);
                             if ptr_ok(list) {
